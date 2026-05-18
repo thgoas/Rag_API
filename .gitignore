@@ -1,0 +1,18 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+
+# Secrets
+.env
+
+# Generated runtime files
+config/bm25_index.pkl
+data/
+
+# macOS
+.DS_Store
