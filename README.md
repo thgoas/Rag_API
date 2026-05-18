@@ -1,11 +1,11 @@
-# RAG Abys
+# Rag_API
 
 Pipeline de RAG (Retrieval-Augmented Generation) analítico com API REST, busca híbrida (vetorial + BM25) e isolamento de documentos por usuário.
 
 ## Arquitetura
 
 ```
-Qualquer cliente (Next.js, mobile, curl, Python...)
+Qualquer cliente (mobile, curl, Python...)
         │  X-API-Key: rag_usr_...
         ▼
 ┌─────────────────────────────────┐
@@ -331,54 +331,6 @@ curl http://localhost:8000/health
 
 ---
 
-## Integração com Next.js
-
-```ts
-// hooks/useRAG.ts
-export function useRAG(apiKey: string) {
-  const base = process.env.NEXT_PUBLIC_API_URL!;
-  const headers = { "X-API-Key": apiKey, "Content-Type": "application/json" };
-
-  async function ask(question: string) {
-    const res = await fetch(`${base}/query`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ question, top_k: 3 }),
-    });
-    return res.json();
-  }
-
-  async function uploadFile(file: File) {
-    const form = new FormData();
-    form.append("file", file);
-    const res = await fetch(`${base}/documents`, {
-      method: "POST",
-      headers: { "X-API-Key": apiKey },
-      body: form,
-    });
-    return res.json();
-  }
-
-  async function ingestRecords(records: object[], textField: string, sourceName: string) {
-    const res = await fetch(`${base}/ingest/records`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ records, text_field: textField, source_name: sourceName }),
-    });
-    return res.json();
-  }
-
-  return { ask, uploadFile, ingestRecords };
-}
-```
-
-```dotenv
-# .env.local
-NEXT_PUBLIC_API_URL=http://localhost:8000
-```
-
----
-
 ## Desenvolvimento local (sem Docker)
 
 ```bash
@@ -402,7 +354,7 @@ python -m src.main
 ## Estrutura do projeto
 
 ```
-rag_abys/
+rag_api/
 ├── config/
 │   ├── settings.yaml             # LLM provider, chunk size, retrieval top_k
 │   └── bm25_index.pkl            # Índice BM25 persistido (gerado em runtime)
