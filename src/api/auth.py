@@ -1,41 +1,50 @@
 from __future__ import annotations
 
-import os
-from typing import Any
+from typing import Any, Optional
 
 from fastapi import Depends, HTTPException, status
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from jose import JWTError, jwt
+from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBearer
+from sqlmodel import Session, select
 
-_bearer = HTTPBearer()
-
-# NextAuth signs tokens with NEXTAUTH_SECRET (HS256 by default)
-_NEXTAUTH_SECRET = os.environ.get("NEXTAUTH_SECRET", "")
-_ALGORITHM = "HS256"
+# Both schemes are optional so we can try them in order without auto-rejecting
+_api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
+_bearer = HTTPBearer(auto_error=False)
 
 
 def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Depends(_bearer),
+    api_key_header: Optional[str] = Depends(_api_key_header),
+    bearer: Optional[HTTPAuthorizationCredentials] = Depends(_bearer),
 ) -> dict[str, Any]:
-    token = credentials.credentials
-    if not _NEXTAUTH_SECRET:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="NEXTAUTH_SECRET not configured",
-        )
-    try:
-        payload = jwt.decode(token, _NEXTAUTH_SECRET, algorithms=[_ALGORITHM])
-    except JWTError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired token",
-            headers={"WWW-Authenticate": "Bearer"},
-        ) from exc
+    # Resolve the raw token: X-API-Key takes precedence over Bearer
+    token: Optional[str] = api_key_header or (bearer.credentials if bearer else None)
 
-    user_id: str | None = payload.get("sub")
-    if not user_id:
+    if not token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Token missing sub claim",
+            detail="Missing API key. Use X-API-Key header or Authorization: Bearer <key>",
         )
-    return {"user_id": user_id, "email": payload.get("email"), "name": payload.get("name")}
+
+    # Lazy import to avoid circular dependency (db imports nothing from auth)
+    from src.api.db import User, get_engine
+    from sqlmodel import Session
+
+    with Session(get_engine()) as session:
+        user = session.exec(select(User).where(User.api_key == token)).first()
+
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid API key",
+        )
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account disabled",
+        )
+
+    return {
+        "user_id": user.id,
+        "email": user.email,
+        "name": user.name,
+        "created_at": user.created_at.isoformat(),
+    }
