@@ -23,6 +23,7 @@ class User(SQLModel, table=True):
     name: str
     api_key: str = Field(default_factory=_new_api_key, unique=True, index=True)
     is_active: bool = Field(default=True)
+    is_admin: bool = Field(default=False)
     created_at: datetime = Field(default_factory=datetime.utcnow)
 
 

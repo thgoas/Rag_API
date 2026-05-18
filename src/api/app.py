@@ -9,7 +9,7 @@ load_dotenv()
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from src.api.db import get_engine
+from src.api.db import User, get_engine, get_session
 from src.api.routes.auth import router as auth_router
 from src.api.routes.documents import router as documents_router
 from src.api.routes.ingest_records import router as ingest_records_router
@@ -30,8 +30,33 @@ app.add_middleware(
 
 @app.on_event("startup")
 def on_startup() -> None:
-    # Ensure SQLite tables exist before the first request
     get_engine()
+    _seed_admin()
+
+
+def _seed_admin() -> None:
+    email = os.environ.get("ADMIN_EMAIL")
+    password = os.environ.get("ADMIN_PASSWORD")
+    if not email or not password:
+        return
+
+    from passlib.context import CryptContext
+    from sqlmodel import Session, select
+
+    pwd = CryptContext(schemes=["bcrypt"], deprecated="auto")
+    with Session(get_engine()) as session:
+        if session.exec(select(User).where(User.email == email)).first():
+            return
+        admin = User(
+            email=email,
+            hashed_password=pwd.hash(password),
+            name="Admin",
+            is_admin=True,
+        )
+        session.add(admin)
+        session.commit()
+        session.refresh(admin)
+        print(f"[startup] Admin created — api_key: {admin.api_key}")
 
 
 app.include_router(auth_router)

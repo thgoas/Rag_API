@@ -5,7 +5,7 @@ from passlib.context import CryptContext
 from pydantic import BaseModel
 from sqlmodel import Session, select
 
-from src.api.db import User, _new_api_key, get_session
+from src.api.db import User, _new_api_key, get_engine, get_session
 from src.api.auth import get_current_user
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -41,10 +41,25 @@ class RegisterResponse(UserResponse, TokenResponse):
     pass
 
 
+# ------------------------------------------------------------------ helpers
+
+def _require_admin(current_user: dict = Depends(get_current_user)) -> dict:
+    from sqlmodel import Session
+    with Session(get_engine()) as session:
+        user = session.get(User, current_user["user_id"])
+    if not user or not user.is_admin:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin access required")
+    return current_user
+
+
 # ------------------------------------------------------------------ routes
 
 @router.post("/register", response_model=RegisterResponse, status_code=status.HTTP_201_CREATED)
-def register(body: RegisterRequest, session: Session = Depends(get_session)) -> RegisterResponse:
+def register(
+    body: RegisterRequest,
+    session: Session = Depends(get_session),
+    _: dict = Depends(_require_admin),
+) -> RegisterResponse:
     if session.exec(select(User).where(User.email == body.email)).first():
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email already registered")
 
