@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from src.api.db import get_engine
 from src.api.routes.auth import router as auth_router
 from src.api.routes.documents import router as documents_router
+from src.api.routes.ingest_records import router as ingest_records_router
 from src.api.routes.query import router as query_router
 
 app = FastAPI(title="RAG Abys API", version="0.1.0")
@@ -35,6 +36,7 @@ def on_startup() -> None:
 
 app.include_router(auth_router)
 app.include_router(documents_router)
+app.include_router(ingest_records_router)
 app.include_router(query_router)
 
 
