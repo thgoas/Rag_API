@@ -25,6 +25,11 @@ class User(SQLModel, table=True):
     is_active: bool = Field(default=True)
     is_admin: bool = Field(default=False)
     created_at: datetime = Field(default_factory=datetime.utcnow)
+    # LLM config — when set, overrides global settings.yaml for this user
+    llm_provider: Optional[str] = Field(default=None)   # anthropic|openai|lmstudio|ollama|gemini
+    llm_model: Optional[str] = Field(default=None)
+    llm_base_url: Optional[str] = Field(default=None)   # needed for lmstudio/ollama
+    llm_max_tokens: Optional[int] = Field(default=None)
 
 
 _engine: Optional[object] = None

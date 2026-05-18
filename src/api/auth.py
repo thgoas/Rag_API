@@ -47,4 +47,8 @@ def get_current_user(
         "email": user.email,
         "name": user.name,
         "created_at": user.created_at.isoformat(),
+        "llm_provider": user.llm_provider,
+        "llm_model": user.llm_model,
+        "llm_base_url": user.llm_base_url,
+        "llm_max_tokens": user.llm_max_tokens,
     }
