@@ -30,6 +30,8 @@ services:
     volumes:
       # Persist BM25 index and settings across restarts
       - ./config:/app/config
+      # Persist SQLite user database
+      - sqlite_data:/app/data
       # Cache downloaded embedding model (~1.5 GB, avoids re-download on restart)
       - hf_cache:/cache/huggingface
     depends_on:
@@ -40,3 +42,4 @@ services:
 volumes:
   qdrant_data:
   hf_cache:
+  sqlite_data:

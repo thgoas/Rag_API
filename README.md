@@ -109,13 +109,68 @@ lmstudio:
 
 ---
 
+## Autenticação
+
+A API usa **API Keys** — sem JWT, sem sessão, stateless. Qualquer cliente que consiga fazer uma requisição HTTP pode integrar.
+
+### Registro e obtenção de chave
+
+```bash
+# Criar conta
+curl -X POST http://localhost:8000/auth/register \
+  -H "Content-Type: application/json" \
+  -d '{"email": "voce@exemplo.com", "password": "senha123", "name": "Seu Nome"}'
+```
+
+```json
+{
+  "id": "b3a1c...",
+  "email": "voce@exemplo.com",
+  "name": "Seu Nome",
+  "api_key": "rag_usr_Xk8pQ...",
+  "created_at": "2026-05-18T10:00:00"
+}
+```
+
+Guarde o `api_key` — ele só aparece uma vez no registro. Para recuperá-lo, use `POST /auth/login`.
+
+### Usando a chave nas requisições
+
+Dois formatos aceitos (equivalentes):
+
+```bash
+# Opção 1 — header dedicado (recomendado)
+curl -H "X-API-Key: rag_usr_Xk8pQ..."
+
+# Opção 2 — Bearer padrão (compatível com clientes que só suportam Authorization)
+curl -H "Authorization: Bearer rag_usr_Xk8pQ..."
+```
+
+### Endpoints de auth
+
+| Método | Path | Descrição |
+|--------|------|-----------|
+| `POST` | `/auth/register` | Cria conta, retorna api_key |
+| `POST` | `/auth/login` | `{email, password}` → retorna api_key |
+| `POST` | `/auth/rotate` | Invalida chave atual e gera nova (requer auth) |
+| `GET` | `/auth/me` | Retorna dados do usuário autenticado |
+
+```bash
+# Recuperar chave (login)
+curl -X POST http://localhost:8000/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email": "voce@exemplo.com", "password": "senha123"}'
+
+# Rotacionar chave (a chave antiga para de funcionar imediatamente)
+curl -X POST http://localhost:8000/auth/rotate \
+  -H "X-API-Key: rag_usr_Xk8pQ..."
+```
+
+---
+
 ## API Reference
 
-Todos os endpoints (exceto `/health`) exigem o header:
-
-```
-Authorization: Bearer <token JWT do NextAuth>
-```
+Todos os endpoints abaixo (exceto `/health`) exigem autenticação via `X-API-Key` ou `Authorization: Bearer`.
 
 ### `POST /documents` — Upload de documento
 
