@@ -22,6 +22,8 @@ dependencies = [
     "uvicorn[standard]",
     "python-multipart",
     "python-jose[cryptography]",
+    "sqlmodel",
+    "passlib[bcrypt]",
 ]
 
 [project.optional-dependencies]
