@@ -5,28 +5,30 @@ Pipeline de RAG (Retrieval-Augmented Generation) analítico com API REST, busca 
 ## Arquitetura
 
 ```
-Next.js / qualquer cliente
-        │  Bearer JWT (NextAuth)
+Qualquer cliente (Next.js, mobile, curl, Python...)
+        │  X-API-Key: rag_usr_...
         ▼
-┌───────────────────────┐
-│     FastAPI (8000)    │
-│  auth • docs • query  │
-└──────────┬────────────┘
-           │
-     ┌─────┴──────┐
-     ▼            ▼
- Qdrant       BM25 Index
- (6333)     (config/bm25_index.pkl)
-     │
-  BAAI/bge-m3
-  embeddings
-     │
-     ▼
-  LLM Provider
-  (LM Studio / Ollama / Anthropic / OpenAI / Gemini)
+┌─────────────────────────────────┐
+│         FastAPI  :8000          │
+│  auth • ingest • docs • query   │
+└────────────────┬────────────────┘
+                 │
+        ┌────────┴────────┐
+        ▼                 ▼
+    Qdrant :6333      BM25 Index
+    (vetorial)      (bm25_index.pkl)
+        │
+   BAAI/bge-m3
+   (1024-dim cosine)
+        │
+        ▼
+   LLM Provider
+   (LM Studio / Ollama / Anthropic / OpenAI / Gemini)
 ```
 
-**Fluxo de busca:** cada pergunta dispara busca semântica (Qdrant) e busca por palavras-chave (BM25) em paralelo. Os resultados são fundidos com **Reciprocal Rank Fusion (RRF)** e passados ao LLM com instruções para responder apenas com o contexto fornecido.
+**Fluxo de ingestão:** arquivos (PDF/CSV/TXT) ou arrays de registros JSON são chunkeados por sentenças e indexados em paralelo no Qdrant (semântico) e BM25 (palavras-chave), sempre com `user_id` no payload.
+
+**Fluxo de busca:** cada pergunta dispara busca semântica + BM25 filtradas por `user_id`. Os resultados são fundidos com **Reciprocal Rank Fusion (RRF, k=60)** e passados ao LLM, que responde apenas com base no contexto fornecido.
 
 ---
 
@@ -45,18 +47,15 @@ Next.js / qualquer cliente
 cp .env.example .env
 ```
 
-Edite `.env` com seus valores:
+Edite `.env`:
 
 ```dotenv
-# Obrigatório — mesmo valor de NEXTAUTH_SECRET do seu Next.js
-NEXTAUTH_SECRET=seu-secret-aqui
-
-# Preencha apenas o provider que você vai usar
+# Preencha apenas o provider LLM que você vai usar
 ANTHROPIC_API_KEY=
 OPENAI_API_KEY=
 GEMINI_API_KEY=
 
-# Origins permitidas pelo CORS (padrão: Next.js dev)
+# Origins permitidas pelo CORS
 CORS_ORIGINS=http://localhost:3000
 ```
 
@@ -66,19 +65,19 @@ CORS_ORIGINS=http://localhost:3000
 docker compose up --build
 ```
 
-Na primeira execução o modelo de embeddings `BAAI/bge-m3` (~1,5 GB) será baixado automaticamente e cacheado num volume Docker. As próximas inicializações são imediatas.
+Na primeira execução o modelo `BAAI/bge-m3` (~1,5 GB) é baixado e cacheado num volume Docker. As próximas inicializações são imediatas.
 
 | Serviço | URL |
 |---------|-----|
 | API | http://localhost:8000 |
-| Docs interativos (Swagger) | http://localhost:8000/docs |
+| Swagger (docs interativos) | http://localhost:8000/docs |
 | Qdrant dashboard | http://localhost:6333/dashboard |
 
 ### 3. Parar
 
 ```bash
-docker compose down          # mantém volumes (dados persistidos)
-docker compose down -v       # remove volumes também (dados apagados)
+docker compose down      # mantém volumes (dados persistidos)
+docker compose down -v   # apaga volumes também
 ```
 
 ---
@@ -100,7 +99,7 @@ generation:
 | `openai` | Variável `OPENAI_API_KEY` |
 | `gemini` | Variável `GEMINI_API_KEY` |
 
-> **Atenção com Docker:** se o LLM local (LM Studio / Ollama) roda na sua máquina host, troque `localhost` por `host.docker.internal` no `base_url` do provider em `settings.yaml`.
+> **Rodando em Docker com LLM local:** troque `localhost` por `host.docker.internal` no `base_url` do provider em `settings.yaml`.
 
 ```yaml
 lmstudio:
@@ -111,12 +110,11 @@ lmstudio:
 
 ## Autenticação
 
-A API usa **API Keys** — sem JWT, sem sessão, stateless. Qualquer cliente que consiga fazer uma requisição HTTP pode integrar.
+A API usa **API Keys** — sem JWT, sem sessão, stateless. Funciona com qualquer cliente HTTP.
 
-### Registro e obtenção de chave
+### Criar conta e obter chave
 
 ```bash
-# Criar conta
 curl -X POST http://localhost:8000/auth/register \
   -H "Content-Type: application/json" \
   -d '{"email": "voce@exemplo.com", "password": "senha123", "name": "Seu Nome"}'
@@ -132,36 +130,36 @@ curl -X POST http://localhost:8000/auth/register \
 }
 ```
 
-Guarde o `api_key` — ele só aparece uma vez no registro. Para recuperá-lo, use `POST /auth/login`.
+Guarde o `api_key`. Para recuperá-lo use `POST /auth/login`.
 
-### Usando a chave nas requisições
+### Usando a chave
 
 Dois formatos aceitos (equivalentes):
 
 ```bash
-# Opção 1 — header dedicado (recomendado)
-curl -H "X-API-Key: rag_usr_Xk8pQ..."
+# Header dedicado (recomendado)
+-H "X-API-Key: rag_usr_Xk8pQ..."
 
-# Opção 2 — Bearer padrão (compatível com clientes que só suportam Authorization)
-curl -H "Authorization: Bearer rag_usr_Xk8pQ..."
+# Bearer padrão (para clientes que só aceitam Authorization)
+-H "Authorization: Bearer rag_usr_Xk8pQ..."
 ```
 
 ### Endpoints de auth
 
 | Método | Path | Descrição |
 |--------|------|-----------|
-| `POST` | `/auth/register` | Cria conta, retorna api_key |
-| `POST` | `/auth/login` | `{email, password}` → retorna api_key |
-| `POST` | `/auth/rotate` | Invalida chave atual e gera nova (requer auth) |
+| `POST` | `/auth/register` | Cria conta e retorna `api_key` |
+| `POST` | `/auth/login` | `{email, password}` → retorna `api_key` |
+| `POST` | `/auth/rotate` | Invalida chave atual e gera nova |
 | `GET` | `/auth/me` | Retorna dados do usuário autenticado |
 
 ```bash
-# Recuperar chave (login)
+# Login (recuperar chave)
 curl -X POST http://localhost:8000/auth/login \
   -H "Content-Type: application/json" \
   -d '{"email": "voce@exemplo.com", "password": "senha123"}'
 
-# Rotacionar chave (a chave antiga para de funcionar imediatamente)
+# Rotacionar chave (a antiga para de funcionar imediatamente)
 curl -X POST http://localhost:8000/auth/rotate \
   -H "X-API-Key: rag_usr_Xk8pQ..."
 ```
@@ -170,22 +168,23 @@ curl -X POST http://localhost:8000/auth/rotate \
 
 ## API Reference
 
-Todos os endpoints abaixo (exceto `/health`) exigem autenticação via `X-API-Key` ou `Authorization: Bearer`.
+Todos os endpoints abaixo exigem autenticação via `X-API-Key` ou `Authorization: Bearer`.
 
-### `POST /documents` — Upload de documento
+---
+
+### `POST /documents` — Upload de arquivo
+
+Suporta `.pdf`, `.csv` e `.txt`.
 
 ```bash
 curl -X POST http://localhost:8000/documents \
-  -H "Authorization: Bearer $TOKEN" \
+  -H "X-API-Key: rag_usr_..." \
   -F "file=@relatorio.pdf"
 ```
 
-**Resposta:**
 ```json
-{ "filename": "relatorio.pdf", "chunks": 14, "user_id": "user_abc123" }
+{ "filename": "relatorio.pdf", "chunks": 14, "user_id": "..." }
 ```
-
-Formatos suportados: `.pdf`, `.csv`, `.txt`
 
 ---
 
@@ -193,10 +192,9 @@ Formatos suportados: `.pdf`, `.csv`, `.txt`
 
 ```bash
 curl http://localhost:8000/documents \
-  -H "Authorization: Bearer $TOKEN"
+  -H "X-API-Key: rag_usr_..."
 ```
 
-**Resposta:**
 ```json
 [
   { "filename": "relatorio.pdf", "type": "pdf", "modified_at": "2026-05-18T10:00:00" }
@@ -208,14 +206,45 @@ curl http://localhost:8000/documents \
 ### `DELETE /documents/{filename}` — Remover documento
 
 ```bash
-curl -X DELETE "http://localhost:8000/documents/relatorio.pdf" \
-  -H "Authorization: Bearer $TOKEN"
+curl -X DELETE http://localhost:8000/documents/relatorio.pdf \
+  -H "X-API-Key: rag_usr_..."
 ```
 
-**Resposta:**
 ```json
 { "filename": "relatorio.pdf", "deleted": true, "bm25_chunks_removed": 14 }
 ```
+
+---
+
+### `POST /ingest/records` — Ingestão de registros externos
+
+Você busca os dados onde quiser (banco de dados, API, planilha) e manda o array para embedar. A API não precisa saber de onde veio.
+
+```bash
+curl -X POST http://localhost:8000/ingest/records \
+  -H "X-API-Key: rag_usr_..." \
+  -H "Content-Type: application/json" \
+  -d '{
+    "source_name": "atas_reuniao",
+    "text_field": "ata",
+    "metadata_fields": ["id", "titulo"],
+    "records": [
+      { "id": 1, "titulo": "Reunião Q1", "ata": "Discutimos o orçamento..." },
+      { "id": 2, "titulo": "Contrato X", "ata": "Cláusula 1 define..." }
+    ]
+  }'
+```
+
+```json
+{ "source_name": "atas_reuniao", "rows_processed": 2, "chunks_indexed": 5, "user_id": "..." }
+```
+
+| Campo | Descrição |
+|-------|-----------|
+| `records` | Array de objetos JSON com os dados |
+| `text_field` | Chave cujo valor vira o texto dos chunks |
+| `metadata_fields` | Chaves extras salvas como metadados (aparecem nas citações) |
+| `source_name` | Identificador da fonte — reenviar o mesmo `source_name` substitui os dados anteriores |
 
 ---
 
@@ -223,16 +252,15 @@ curl -X DELETE "http://localhost:8000/documents/relatorio.pdf" \
 
 ```bash
 curl -X POST http://localhost:8000/query \
-  -H "Authorization: Bearer $TOKEN" \
+  -H "X-API-Key: rag_usr_..." \
   -H "Content-Type: application/json" \
   -d '{"question": "Qual foi o resultado do trimestre?", "top_k": 3}'
 ```
 
-**Resposta:**
 ```json
 {
   "answer": "O resultado do trimestre foi...",
-  "citations": ["relatorio.pdf:3", "relatorio.pdf:7"],
+  "citations": ["relatorio.pdf:3", "atas_reuniao:7"],
   "confidence": 0.87
 }
 ```
@@ -240,11 +268,11 @@ curl -X POST http://localhost:8000/query \
 | Campo | Descrição |
 |-------|-----------|
 | `question` | Pergunta em linguagem natural |
-| `top_k` | Número de chunks recuperados (padrão: `3`) |
+| `top_k` | Chunks recuperados (padrão: `3`) |
 
 ---
 
-### `GET /health` — Health check
+### `GET /health`
 
 ```bash
 curl http://localhost:8000/health
@@ -253,67 +281,49 @@ curl http://localhost:8000/health
 
 ---
 
-## Integração com Next.js (NextAuth)
-
-O token JWT gerado pelo NextAuth é validado diretamente na API usando o mesmo `NEXTAUTH_SECRET`.
-
-### Configurar o NextAuth para expor o token
-
-Em `pages/api/auth/[...nextauth].ts` (ou `app/api/auth/[...nextauth]/route.ts`):
+## Integração com Next.js
 
 ```ts
-export const authOptions = {
-  // ...seus providers...
-  callbacks: {
-    async jwt({ token }) {
-      return token; // sub (user id) já está incluído
-    },
-    async session({ session, token }) {
-      session.accessToken = token as unknown as string;
-      return session;
-    },
-  },
-};
-```
-
-### Fazer chamadas autenticadas
-
-```ts
-import { useSession } from "next-auth/react";
-
-export function useRAG() {
-  const { data: session } = useSession();
+// hooks/useRAG.ts
+export function useRAG(apiKey: string) {
+  const base = process.env.NEXT_PUBLIC_API_URL!;
+  const headers = { "X-API-Key": apiKey, "Content-Type": "application/json" };
 
   async function ask(question: string) {
-    const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/query`, {
+    const res = await fetch(`${base}/query`, {
       method: "POST",
-      headers: {
-        "Authorization": `Bearer ${session?.accessToken}`,
-        "Content-Type": "application/json",
-      },
+      headers,
       body: JSON.stringify({ question, top_k: 3 }),
     });
     return res.json();
   }
 
-  async function uploadDocument(file: File) {
+  async function uploadFile(file: File) {
     const form = new FormData();
     form.append("file", file);
-    const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/documents`, {
+    const res = await fetch(`${base}/documents`, {
       method: "POST",
-      headers: { "Authorization": `Bearer ${session?.accessToken}` },
+      headers: { "X-API-Key": apiKey },
       body: form,
     });
     return res.json();
   }
 
-  return { ask, uploadDocument };
+  async function ingestRecords(records: object[], textField: string, sourceName: string) {
+    const res = await fetch(`${base}/ingest/records`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ records, text_field: textField, source_name: sourceName }),
+    });
+    return res.json();
+  }
+
+  return { ask, uploadFile, ingestRecords };
 }
 ```
 
-Adicione ao `.env.local` do Next.js:
-
 ```dotenv
+# .env.local
 NEXT_PUBLIC_API_URL=http://localhost:8000
 ```
 
@@ -322,23 +332,18 @@ NEXT_PUBLIC_API_URL=http://localhost:8000
 ## Desenvolvimento local (sem Docker)
 
 ```bash
-# Criar e ativar virtualenv
 python3.9 -m venv .venv
 source .venv/bin/activate
-
-# Instalar dependências
 pip install -e ".[dev]"
-
-# Criar .env a partir do exemplo
 cp .env.example .env
 
-# Subir só o Qdrant via Docker (mais leve que subir tudo)
+# Sobe só o Qdrant
 docker compose up qdrant -d
 
-# Rodar a API com hot-reload
+# API com hot-reload
 uvicorn src.api.app:app --reload --host 0.0.0.0 --port 8000
 
-# Ou rodar o CLI interativo
+# CLI interativo
 python -m src.main
 ```
 
@@ -349,30 +354,35 @@ python -m src.main
 ```
 rag_abys/
 ├── config/
-│   ├── settings.yaml          # LLM provider, chunk size, retrieval top_k
-│   └── bm25_index.pkl         # Índice BM25 persistido (gerado em runtime)
+│   ├── settings.yaml             # LLM provider, chunk size, retrieval top_k
+│   └── bm25_index.pkl            # Índice BM25 persistido (gerado em runtime)
+├── data/
+│   └── users.db                  # SQLite com usuários e API keys (gerado em runtime)
 ├── src/
 │   ├── api/
-│   │   ├── app.py             # FastAPI app + CORS
-│   │   ├── auth.py            # Validação JWT NextAuth
-│   │   ├── deps.py            # Singletons injetados por dependência
+│   │   ├── app.py                # FastAPI app + CORS + startup
+│   │   ├── auth.py               # Middleware de API key (X-API-Key / Bearer)
+│   │   ├── db.py                 # SQLModel User + SQLite engine
+│   │   ├── deps.py               # Singletons (Qdrant, BM25, chain...)
 │   │   └── routes/
-│   │       ├── documents.py   # Upload / listagem / deleção
-│   │       └── query.py       # Endpoint de pergunta RAG
+│   │       ├── auth.py           # register / login / rotate / me
+│   │       ├── documents.py      # upload / listagem / deleção de arquivos
+│   │       ├── ingest_records.py # ingestão de registros JSON externos
+│   │       └── query.py          # pergunta ao RAG
 │   ├── ingestion/
-│   │   ├── loader.py          # PDF / CSV / TXT → Document
-│   │   └── chunker.py         # Sentence chunker com overlap
+│   │   ├── loader.py             # PDF / CSV / TXT → Document
+│   │   └── chunker.py            # Sentence chunker com overlap configurável
 │   ├── indexing/
-│   │   ├── vector_store.py    # Qdrant (BAAI/bge-m3, 1024 dim, cosine)
-│   │   └── bm25_store.py      # BM25Okapi com filtro por metadados
+│   │   ├── vector_store.py       # Qdrant (BAAI/bge-m3, 1024-dim, cosine)
+│   │   └── bm25_store.py         # BM25Okapi com filtro por metadados
 │   ├── retrieval/
-│   │   └── hybrid_retriever.py # RRF fusion (k=60)
+│   │   └── hybrid_retriever.py   # RRF fusion (k=60)
 │   ├── generation/
-│   │   ├── providers.py       # Anthropic / OpenAI-compat providers
-│   │   └── rag_chain.py       # Prompt + parse JSON response
+│   │   ├── providers.py          # Anthropic / OpenAI-compat providers
+│   │   └── rag_chain.py          # Prompt estruturado + parse JSON
 │   ├── evaluation/
-│   │   └── evaluator.py       # RAGAS: faithfulness, relevancy, recall
-│   └── main.py                # CLI interativo
+│   │   └── evaluator.py          # RAGAS: faithfulness, relevancy, recall
+│   └── main.py                   # CLI interativo
 ├── Dockerfile
 ├── docker-compose.yml
 ├── pyproject.toml
@@ -385,10 +395,9 @@ rag_abys/
 
 | Variável | Obrigatória | Descrição |
 |----------|-------------|-----------|
-| `NEXTAUTH_SECRET` | Sim | Secret do NextAuth para validar JWTs |
 | `ANTHROPIC_API_KEY` | Se usar Anthropic | API key da Anthropic |
 | `OPENAI_API_KEY` | Se usar OpenAI | API key da OpenAI |
 | `GEMINI_API_KEY` | Se usar Gemini | API key do Google Gemini |
-| `CORS_ORIGINS` | Não | Origens permitidas, separadas por vírgula (padrão: `http://localhost:3000`) |
-| `QDRANT_HOST` | Não | Host do Qdrant (padrão: `localhost`; em Docker: `qdrant`) |
+| `CORS_ORIGINS` | Não | Origens CORS separadas por vírgula (padrão: `http://localhost:3000`) |
+| `QDRANT_HOST` | Não | Host do Qdrant (padrão: `localhost`; Docker: `qdrant`) |
 | `QDRANT_PORT` | Não | Porta do Qdrant (padrão: `6333`) |
