@@ -1,0 +1,44 @@
+api:
+  host: 0.0.0.0
+  port: 8000
+  # NEXTAUTH_SECRET must match exactly what Next.js uses (set via env var)
+
+chunker:
+  chunk_size: 256   # target characters per chunk
+  overlap: 0.20     # fraction of sentences repeated in the next chunk
+
+retrieval:
+  top_k: 3          # number of chunks to retrieve per query
+
+generation:
+  # Active provider — change this line to switch models
+  # Options: anthropic | openai | lmstudio | ollama | gemini
+  provider: lmstudio
+
+  anthropic:
+    model: claude-sonnet-4-5
+    max_tokens: 4096
+    # API key: ANTHROPIC_API_KEY env var
+
+  openai:
+    model: gpt-4o
+    max_tokens: 4096
+    # API key: OPENAI_API_KEY env var
+
+  lmstudio:
+    model: qwen/qwen3-vl-4b   # name shown in LM Studio (e.g. "mistral-7b-instruct")
+    base_url: http://localhost:1234/v1
+    max_tokens: 512
+    # No API key needed
+
+  ollama:
+    model: llama3.2      # run: ollama pull llama3.2
+    base_url: http://localhost:11434/v1
+    max_tokens: 4096
+    # No API key needed
+
+  gemini:
+    model: gemini-2.0-flash
+    base_url: https://generativelanguage.googleapis.com/v1beta/openai/
+    max_tokens: 4096
+    # API key: GEMINI_API_KEY env var
