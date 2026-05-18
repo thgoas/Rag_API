@@ -112,25 +112,55 @@ lmstudio:
 
 A API usa **API Keys** — sem JWT, sem sessão, stateless. Funciona com qualquer cliente HTTP.
 
-### Criar conta e obter chave
+O registro é **restrito ao admin**. O admin inicial é criado automaticamente no startup a partir das variáveis `ADMIN_EMAIL` e `ADMIN_PASSWORD`.
+
+### Startup — criação do admin
+
+Configure no `.env`:
+
+```dotenv
+ADMIN_EMAIL=admin@suaempresa.com
+ADMIN_PASSWORD=senha-segura
+```
+
+No primeiro `docker compose up`, a API imprime:
+
+```
+[startup] Admin created — api_key: rag_usr_Xk8pQ...
+```
+
+Guarde essa chave — ela é a única forma de criar novos usuários.
+
+### Criar usuário (somente admin)
 
 ```bash
 curl -X POST http://localhost:8000/auth/register \
+  -H "X-API-Key: rag_usr_ADMIN..." \
   -H "Content-Type: application/json" \
-  -d '{"email": "voce@exemplo.com", "password": "senha123", "name": "Seu Nome"}'
+  -d '{
+    "email": "joao@empresa.com",
+    "password": "senha123",
+    "name": "João",
+    "llm": {
+      "provider": "lmstudio",
+      "model": "qwen/qwen3-vl-4b",
+      "base_url": "http://localhost:1234/v1",
+      "max_tokens": 512
+    }
+  }'
 ```
+
+O campo `llm` é opcional — se omitido, o usuário usa o provider do `settings.yaml`.
 
 ```json
 {
   "id": "b3a1c...",
-  "email": "voce@exemplo.com",
-  "name": "Seu Nome",
-  "api_key": "rag_usr_Xk8pQ...",
+  "email": "joao@empresa.com",
+  "name": "João",
+  "api_key": "rag_usr_AbCd...",
   "created_at": "2026-05-18T10:00:00"
 }
 ```
-
-Guarde o `api_key`. Para recuperá-lo use `POST /auth/login`.
 
 ### Usando a chave
 
@@ -138,31 +168,51 @@ Dois formatos aceitos (equivalentes):
 
 ```bash
 # Header dedicado (recomendado)
--H "X-API-Key: rag_usr_Xk8pQ..."
+-H "X-API-Key: rag_usr_AbCd..."
 
 # Bearer padrão (para clientes que só aceitam Authorization)
--H "Authorization: Bearer rag_usr_Xk8pQ..."
+-H "Authorization: Bearer rag_usr_AbCd..."
 ```
 
 ### Endpoints de auth
 
-| Método | Path | Descrição |
-|--------|------|-----------|
-| `POST` | `/auth/register` | Cria conta e retorna `api_key` |
-| `POST` | `/auth/login` | `{email, password}` → retorna `api_key` |
-| `POST` | `/auth/rotate` | Invalida chave atual e gera nova |
-| `GET` | `/auth/me` | Retorna dados do usuário autenticado |
+| Método | Path | Acesso | Descrição |
+|--------|------|--------|-----------|
+| `POST` | `/auth/register` | Admin | Cria usuário, retorna `api_key` |
+| `POST` | `/auth/login` | Público | `{email, password}` → retorna `api_key` |
+| `POST` | `/auth/rotate` | Autenticado | Invalida chave atual e gera nova |
+| `PATCH` | `/auth/users/{id}/llm` | Admin | Atualiza o LLM de um usuário |
+| `GET` | `/auth/me` | Autenticado | Retorna dados do usuário autenticado |
 
 ```bash
 # Login (recuperar chave)
 curl -X POST http://localhost:8000/auth/login \
   -H "Content-Type: application/json" \
-  -d '{"email": "voce@exemplo.com", "password": "senha123"}'
+  -d '{"email": "joao@empresa.com", "password": "senha123"}'
 
-# Rotacionar chave (a antiga para de funcionar imediatamente)
+# Rotacionar chave
 curl -X POST http://localhost:8000/auth/rotate \
-  -H "X-API-Key: rag_usr_Xk8pQ..."
+  -H "X-API-Key: rag_usr_AbCd..."
+
+# Atualizar LLM de um usuário (admin)
+curl -X PATCH http://localhost:8000/auth/users/{user_id}/llm \
+  -H "X-API-Key: rag_usr_ADMIN..." \
+  -H "Content-Type: application/json" \
+  -d '{ "provider": "anthropic", "model": "claude-opus-4-7" }'
 ```
+
+### LLM por usuário
+
+Cada usuário pode ter seu próprio provider de LLM. Quando configurado, sobrescreve o `settings.yaml` apenas para as queries desse usuário.
+
+| Campo | Descrição |
+|-------|-----------|
+| `provider` | `anthropic` \| `openai` \| `lmstudio` \| `ollama` \| `gemini` |
+| `model` | Nome do modelo (ex: `claude-opus-4-7`, `gpt-4o`) |
+| `base_url` | Necessário para `lmstudio` e `ollama` |
+| `max_tokens` | Limite de tokens na resposta |
+
+Se o usuário não tiver LLM configurado, usa o provider definido em `config/settings.yaml`.
 
 ---
 
@@ -360,15 +410,15 @@ rag_abys/
 │   └── users.db                  # SQLite com usuários e API keys (gerado em runtime)
 ├── src/
 │   ├── api/
-│   │   ├── app.py                # FastAPI app + CORS + startup
+│   │   ├── app.py                # FastAPI app + CORS + seed do admin no startup
 │   │   ├── auth.py               # Middleware de API key (X-API-Key / Bearer)
-│   │   ├── db.py                 # SQLModel User + SQLite engine
+│   │   ├── db.py                 # SQLModel User (com LLM config) + SQLite engine
 │   │   ├── deps.py               # Singletons (Qdrant, BM25, chain...)
 │   │   └── routes/
-│   │       ├── auth.py           # register / login / rotate / me
+│   │       ├── auth.py           # register / login / rotate / llm / me
 │   │       ├── documents.py      # upload / listagem / deleção de arquivos
 │   │       ├── ingest_records.py # ingestão de registros JSON externos
-│   │       └── query.py          # pergunta ao RAG
+│   │       └── query.py          # pergunta ao RAG (usa LLM do usuário)
 │   ├── ingestion/
 │   │   ├── loader.py             # PDF / CSV / TXT → Document
 │   │   └── chunker.py            # Sentence chunker com overlap configurável
@@ -395,6 +445,8 @@ rag_abys/
 
 | Variável | Obrigatória | Descrição |
 |----------|-------------|-----------|
+| `ADMIN_EMAIL` | Sim | Email do admin criado no startup |
+| `ADMIN_PASSWORD` | Sim | Senha do admin criado no startup |
 | `ANTHROPIC_API_KEY` | Se usar Anthropic | API key da Anthropic |
 | `OPENAI_API_KEY` | Se usar OpenAI | API key da OpenAI |
 | `GEMINI_API_KEY` | Se usar Gemini | API key do Google Gemini |
